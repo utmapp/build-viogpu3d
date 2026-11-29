@@ -204,13 +204,21 @@ function Build-UmdArch {
 
     # Reconfigure only when the configuration changed. The first line is the
     # source directory: Meson cannot repoint a build directory, so a different
-    # checkout starts over.
+    # checkout starts over. So does a different cross file, the second line
+    # (its path and a hash of its text): Meson keeps what it found out about
+    # the compiler, the target machine among it, through a reconfiguration.
     $stampPath = Join-Path $dir 'viogpu3d-configuration.txt'
-    $stamp = (@($script:UmdSource) + $options) -join "`n"
+    $crossFile = $options[1]
+    $crossStamp = "$crossFile $((Get-FileHash -LiteralPath $crossFile -Algorithm SHA256).Hash)"
+    $stamp = (@($script:UmdSource, $crossStamp) + $options) -join "`n"
     $previous = $null
     if (Test-Path -LiteralPath $stampPath) { $previous = [System.IO.File]::ReadAllText($stampPath) }
 
-    $sameSource = ($null -ne $previous) -and (($previous -split "`n")[0] -eq $script:UmdSource)
+    $sameSource = $false
+    if ($null -ne $previous) {
+        $first = @($previous -split "`n")
+        $sameSource = ($first[0] -eq $script:UmdSource) -and ($first.Count -gt 1) -and ($first[1] -eq $crossStamp)
+    }
     if ((Test-Path -LiteralPath $dir) -and ($Clean -or -not $sameSource)) {
         Write-Info "Removing $dir"
         Remove-Item -LiteralPath $dir -Recurse -Force
