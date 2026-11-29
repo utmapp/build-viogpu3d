@@ -53,6 +53,10 @@ Meson and Ninja are installed into a private virtual environment under
 `build\tools` on the first run. The host can be x64 or ARM64; architectures
 other than its own are cross-compiled.
 
+The [Rust kernel driver](#the-rust-kernel-driver) needs two more: **Rust**,
+installed with [rustup](https://rustup.rs), and **LLVM** (clang-cl and
+libclang).
+
 ### Sources somewhere else
 
 The two checkouts are found, in this order, from the `-KmdSource` and
@@ -66,6 +70,44 @@ git ignores:
     UmdSource = 'D:\src\mesa'
 }
 ```
+
+## The Rust kernel driver
+
+`-KmdSource` can also be a checkout of
+[virtio-drivers-windows-rs](https://github.com/utmapp/virtio-drivers-windows-rs),
+the kernel driver written in Rust, with `-UmdSource` the Mesa fork whose
+drivers run on it
+([mesa](https://github.com/utmapp/mesa)). The two
+go together, and the build refuses to mix either with the other pair.
+
+```
+build -KmdSource ..\virtio-drivers-windows-rs -UmdSource ..\virtio-win-mesa
+```
+
+Everything below applies to it, with these differences:
+
+- The driver is `virtio_wddm_rs.sys` and its packages are
+  `out\<Os>\virtio_wddm_rs-<package>`. It has no helpers and no display-only
+  driver, so there is no `viogpudo` target.
+- It is built with cargo. rustup installs the toolchain the repository names
+  the first time; the standard library sources it also needs (`rust-src`) are
+  added by the build. `-Configuration Release` is cargo's release profile and
+  `Debug` its dev profile, which is the one the repository's own `dist.sh`
+  packages.
+- Its bindings are generated with libclang, and that Mesa fork takes the
+  kernel interface from a header MSVC does not compile, so both need LLVM: the
+  Mesa build uses `clang-cl` and `lld-link` in place of `cl` and `link`
+  (`meson\clang-<arch>.txt`). LLVM is found from `-LlvmPath`, `LlvmPath` in
+  `config.psd1`, `LIBCLANG_PATH`, `PATH`, `Program Files\LLVM` or Visual
+  Studio's *C++ Clang tools*, in that order.
+- The version is the `DriverVer` of the repository's `virtio_wddm_rs.inx`.
+  That file is written for the repository's own x64 package; the build
+  completes it for the package at hand (date, architecture, the user-mode
+  files and the registry values that name them) and leaves the rest alone.
+- The repository carries no test certificate, so `-Sign test` makes one on
+  first use, `build\tools\test-certificate\viogpu3d-test.pfx`, and keeps
+  using it. A guest has to trust that one, as below; export the `.cer` from a
+  signed `virtio_wddm_rs.sys`.
 
 ## Building
 
@@ -385,9 +427,11 @@ submit.ps1                 Partner Center (each has a .cmd that starts it)
 lib\common.ps1             processes, Visual Studio environments, configuration, revisions
 lib\umd.ps1                the Mesa build, ARM64X, staging
 lib\kmd.ps1                the kernel driver build
+lib\kmd-rust.ps1           the same for the Rust kernel driver: cargo, and its INF
 lib\package.ps1            package assembly, catalog, signing, cabinets
 lib\hdc.ps1                the Partner Center API and the requested-signature table
-meson\                     cross files, pinned Python requirements, the ARM64EC shim
+meson\                     cross files (cross-* for MSVC, clang-* for clang-cl), pinned
+                           Python requirements, the ARM64EC shim
 ```
 
 ## Continuous integration

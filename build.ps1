@@ -52,10 +52,17 @@ user-mode drivers are always optimised builds with symbols.
 Rebuild the selected targets from scratch instead of incrementally.
 
 .PARAMETER KmdSource
-The viogpu-wddm checkout. Defaults to config.psd1, then ..\viogpu-wddm.
+The driver checkout: viogpu-wddm, or virtio-drivers-windows-rs for the Rust
+driver, whose package is named virtio_wddm_rs-<package>. Defaults to
+config.psd1, then ..\viogpu-wddm.
 
 .PARAMETER UmdSource
 The Mesa fork checkout. Defaults to config.psd1, then ..\mesa.
+
+.PARAMETER LlvmPath
+An LLVM installation, for the sources that need clang: the Rust driver, and
+the Mesa fork that goes with it. Defaults to config.psd1, then LIBCLANG_PATH,
+PATH, Program Files\LLVM and Visual Studio's own.
 
 .PARAMETER Sign
   test         (default) sign the driver and catalog for a test-signing guest,
@@ -112,6 +119,7 @@ param(
     [switch]$Clean,
     [string]$KmdSource,
     [string]$UmdSource,
+    [string]$LlvmPath,
     [ValidateSet('test', 'attestation', 'none')] [string]$Sign = 'test',
     [string]$CertFile,
     [string]$CertThumbprint,
@@ -124,6 +132,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 . (Join-Path $PSScriptRoot 'lib\umd.ps1')
 . (Join-Path $PSScriptRoot 'lib\kmd.ps1')
+. (Join-Path $PSScriptRoot 'lib\kmd-rust.ps1')
 . (Join-Path $PSScriptRoot 'lib\package.ps1')
 
 # "-Arch x64,arm64x" arrives as one string when the script is started with
@@ -141,15 +150,18 @@ function Expand-List {
 }
 
 # A source checkout: the parameter, else config.psd1, else a sibling directory.
+# It is recognised by a file it has; any one of $Markers will do.
 function Resolve-Source {
-    param([string]$Given, [string]$Configured, [string]$Sibling, [string]$Marker, [string]$Parameter, [bool]$Required)
+    param([string]$Given, [string]$Configured, [string]$Sibling, [string[]]$Markers, [string]$Parameter, [bool]$Required)
 
     $path = Join-Path (Split-Path -Parent $script:RepoRoot) $Sibling
     if ($Given) { $path = Resolve-FullPath $Given } elseif ($Configured) { $path = $Configured }
     $path = [System.IO.Path]::GetFullPath($path)
-    if (Test-Path -LiteralPath (Join-Path $path $Marker)) { return $path.TrimEnd('\') }
+    foreach ($marker in $Markers) {
+        if (Test-Path -LiteralPath (Join-Path $path $marker)) { return $path.TrimEnd('\') }
+    }
     if (-not $Required) { return $null }
-    throw "`"$path`" is not a checkout with $Marker. Pass -$Parameter, or set $Parameter in config.psd1 (see config.example.psd1)."
+    throw "`"$path`" is not a checkout with $($Markers -join ' or '). Pass -$Parameter, or set $Parameter in config.psd1 (see config.example.psd1)."
 }
 
 # Signs a freshly assembled package the way -Sign asks, writes the manifest
@@ -239,8 +251,25 @@ Invoke-Main {
 
     $script:BuildRoot = Join-Path $script:RepoRoot 'build'
     $script:OutRoot = Join-Path $script:RepoRoot 'out'
-    $script:UmdSource = Resolve-Source $UmdSource $config['UmdSource'] 'mesa' 'src\virtio\neptune\meson.build' 'UmdSource' ([bool]$components)
-    $script:KmdSource = Resolve-Source $KmdSource $config['KmdSource'] 'viogpu-wddm' 'viogpu3d\viogpu3d.vcxproj' 'KmdSource' ($buildKmd -or $buildDisplayOnly)
+    $script:UmdSource = Resolve-Source $UmdSource $config['UmdSource'] 'mesa' @('src\virtio\neptune\meson.build') 'UmdSource' ([bool]$components)
+    $script:KmdSource = Resolve-Source $KmdSource $config['KmdSource'] 'viogpu-wddm' `
+                                       @('viogpu3d\viogpu3d.vcxproj', 'gpu-wddm\Cargo.toml') 'KmdSource' ($buildKmd -or $buildDisplayOnly)
+    if ($LlvmPath) { $script:LlvmRoot = Resolve-FullPath $LlvmPath } elseif ($config['LlvmPath']) { $script:LlvmRoot = $config['LlvmPath'] }
+
+    # The 3D driver's name, which is also its package's: the driver
+    # repository decides it.
+    $driver = 'viogpu3d'
+    if ($script:KmdSource) {
+        $driver = Get-KmdDriverName
+        if ((Get-KmdKind) -eq 'rust') {
+            if ($buildDisplayOnly) { throw "`"$($script:KmdSource)`" has no display-only driver; viogpudo comes from viogpu-wddm." }
+            if ($script:UmdSource -and (Get-UmdCompiler) -ne 'clang') {
+                throw "The Mesa source `"$($script:UmdSource)`" has no drivers for the Rust kernel driver (no src\virtio\wddm)."
+            }
+        } elseif ($script:UmdSource -and (Get-UmdCompiler) -eq 'clang') {
+            throw "The Mesa source `"$($script:UmdSource)`" builds drivers for the Rust kernel driver, virtio-drivers-windows-rs, not for `"$($script:KmdSource)`"."
+        }
+    }
 
     $outDirectory = Join-Path $script:OutRoot $Os
     if ($Configuration -eq 'Debug') { $outDirectory += '-Debug' }
@@ -280,13 +309,13 @@ Invoke-Main {
     if ($buildDisplayOnly) { $what += 'viogpudo' }
     Write-Info "build          $($what -join ', ')$(if ($Clean) { ' (clean)' })"
     if ($components) { Write-Info "mesa           $($script:UmdSource) @ $($umdRevision.Token) [$($mesaArches -join ', ')]" }
-    if ($buildKmd -or $buildDisplayOnly) { Write-Info "viogpu-wddm    $($script:KmdSource) @ $($kmdRevision.Token)" }
+    if ($buildKmd -or $buildDisplayOnly) { Write-Info "kernel driver  $($script:KmdSource) @ $($kmdRevision.Token)" }
     $planned = @()
-    if ($buildKmd) { $planned += @($packages | ForEach-Object { "viogpu3d-$_" }) }
+    if ($buildKmd) { $planned += @($packages | ForEach-Object { "$driver-$_" }) }
     $planned += @($displayOnlyPackages | ForEach-Object { "viogpudo-$_" })
     if ($planned) {
         $wow = ''
-        if ($buildKmd -and $packages -and $includeWow) { $wow = ' (viogpu3d with the x86 WOW64 driver)' }
+        if ($buildKmd -and $packages -and $includeWow) { $wow = " ($driver with the x86 WOW64 driver)" }
         Write-Info "packages       $($planned -join ', ')$wow"
         $signing = 'none'
         if ($certificate) { $signing = "$Sign, $($certificate.Name)" }
@@ -341,10 +370,10 @@ Invoke-Main {
         }
 
         $revisions = [ordered]@{ kmd = $kmdRevision.Token; umd = ($stage.Revisions -join ','); build = $buildRevision.Token }
-        $installed = Build-Kmd -Driver viogpu3d -Package $package -Os $Os -Configuration $Configuration `
-                               -UmdDirectory $stage.Directory -Revisions $revisions -Clean:$Clean
-        $info = New-DriverPackage -Driver viogpu3d -Package $package -InstallDirectory $installed -Stage $stage `
-                                  -Destination (Join-Path $outDirectory "viogpu3d-$package")
+        $installed = Build-Kmd -Driver $driver -Package $package -Os $Os -Configuration $Configuration `
+                               -Stage $stage -Revisions $revisions -Version $version -Clean:$Clean
+        $info = New-DriverPackage -Driver $driver -Package $package -InstallDirectory $installed -Stage $stage `
+                                  -Destination (Join-Path $outDirectory "$driver-$package")
         $results += Complete-Package $info $revisions $certificate $outDirectory
     }
 

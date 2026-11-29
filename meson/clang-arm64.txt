@@ -1,0 +1,22 @@
+# Like cross-arm64.txt, with clang-cl as the compiler: for a Mesa source which
+# MSVC cannot compile (see Get-UmdCompiler in lib\umd.ps1). The linker is
+# LLVM's too: Meson's link checks hand the linker's options to the compiler,
+# and clang-cl, unlike cl, does not ignore the ones MSVC's link would get.
+# The target is part of the compiler's name, not of c_args: Meson asks the
+# compiler itself which machine it builds for, and tells the archiver and the
+# linker that.
+[binaries]
+c = ['clang-cl.exe', '--target=aarch64-pc-windows-msvc']
+cpp = ['clang-cl.exe', '--target=aarch64-pc-windows-msvc']
+ar = 'lib.exe'
+c_ld = 'lld-link.exe'
+cpp_ld = 'lld-link.exe'
+
+[host_machine]
+system = 'windows'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+
+[properties]
+skip_sanity_check = true

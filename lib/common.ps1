@@ -209,10 +209,10 @@ function Get-JsonValue {
 #  certificate signs. See config.example.psd1.
 # ---------------------------------------------------------------------------
 $script:ConfigKeys = @(
-    'KmdSource', 'UmdSource', 'CertFile', 'CertThumbprint', 'CertSubject',
+    'KmdSource', 'UmdSource', 'LlvmPath', 'CertFile', 'CertThumbprint', 'CertSubject',
     'TimestampUrl', 'CredentialFile', 'ProductName', 'Provider'
 )
-$script:ConfigPathKeys = @('KmdSource', 'UmdSource', 'CertFile', 'CredentialFile')
+$script:ConfigPathKeys = @('KmdSource', 'UmdSource', 'LlvmPath', 'CertFile', 'CredentialFile')
 
 function Read-LocalConfig {
     $path = Join-Path $script:RepoRoot 'config.psd1'
@@ -363,6 +363,46 @@ function Add-EnvironmentPath {
     $key = @($Environment.Keys | Where-Object { $_ -ieq 'PATH' })[0]
     if (-not $key) { $key = 'Path'; $Environment[$key] = '' }
     $Environment[$key] = (($Directories -join ';') + ';' + $Environment[$key])
+}
+
+# ---------------------------------------------------------------------------
+#  LLVM
+#
+#  Only the sources which need it ask for it: a Mesa fork that MSVC cannot
+#  compile is built with clang-cl, and the Rust kernel driver generates its
+#  bindings with libclang and compiles its one C file with clang-cl.
+# ---------------------------------------------------------------------------
+
+# Set by build.ps1 from -LlvmPath or config.psd1; empty to search.
+$script:LlvmRoot = ''
+$script:LlvmBin = $null
+
+# The bin directory of an LLVM that runs on this machine and has clang-cl.exe
+# and libclang.dll: the one named, else LIBCLANG_PATH, PATH, the LLVM
+# installer's directory, and the one Visual Studio installs.
+function Find-Llvm {
+    if ($script:LlvmBin) { return $script:LlvmBin }
+
+    $candidates = @()
+    if ($script:LlvmRoot) {
+        $candidates += @((Join-Path $script:LlvmRoot 'bin'), $script:LlvmRoot)
+    } else {
+        if ($env:LIBCLANG_PATH) { $candidates += $env:LIBCLANG_PATH }
+        $command = Get-Command clang-cl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($command) { $candidates += (Split-Path -Parent $command.Source) }
+        if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles 'LLVM\bin') }
+        $vsArch = @{ x86 = 'x86'; x64 = 'x64'; arm64 = 'ARM64' }[(Get-HostArch)]
+        $candidates += (Join-Path (Get-VsInstallPath) "VC\Tools\Llvm\$vsArch\bin")
+    }
+    foreach ($candidate in $candidates) {
+        if ((Test-Path -LiteralPath (Join-Path $candidate 'clang-cl.exe')) -and
+            (Test-Path -LiteralPath (Join-Path $candidate 'libclang.dll'))) {
+            $script:LlvmBin = [System.IO.Path]::GetFullPath($candidate).TrimEnd('\')
+            return $script:LlvmBin
+        }
+    }
+    if ($script:LlvmRoot) { throw "`"$($script:LlvmRoot)`" has no clang-cl.exe and libclang.dll (looked in it and in its bin)." }
+    throw 'LLVM not found (clang-cl.exe and libclang.dll). Install LLVM, or name its directory with -LlvmPath or LlvmPath in config.psd1.'
 }
 
 # ---------------------------------------------------------------------------

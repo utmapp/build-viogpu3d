@@ -16,6 +16,15 @@ $script:UmdTargets = @{
 
 function Get-UmdBuildDir { param([string]$Arch) return (Join-Path $script:BuildRoot "umd\$Arch") }
 
+# The compiler a Mesa source is built with: MSVC, or clang-cl for the fork
+# whose drivers run on the Rust kernel driver. That one takes the kernel
+# driver's interface from a header written for clang
+# (src\virtio\virtio-gpu\wddm_hw.h), and MSVC does not compile it.
+function Get-UmdCompiler {
+    if (Test-Path -LiteralPath (Join-Path $script:UmdSource 'src\virtio\wddm\wddm_ioctl.c')) { return 'clang' }
+    return 'msvc'
+}
+
 # What a build left behind, per component: file paths and the Mesa revision
 # they were built from. Packaging reads this instead of guessing paths, and it
 # is what keeps a stale build from being stamped with today's commit.
@@ -105,12 +114,14 @@ function Initialize-UmdTools {
 
 # Meson has no ARM64EC machine: for an aarch64 cross build it passes
 # /MACHINE:ARM64 to lib and link, which reject /arm64EC objects. The ARM64EC
-# cross file points ar/c_ld/cpp_ld at two small wrappers that rewrite the
-# switch; they are built here, once, with the host compiler.
+# cross files point ar/c_ld/cpp_ld at small wrappers that rewrite the switch
+# (one per tool: lib and link, and lld-link for the clang-cl build); they are
+# built here, once, with the host compiler.
 function Initialize-Arm64EcShim {
     $dir = Join-Path $script:BuildRoot 'tools\arm64ec'
     $source = Join-Path $script:RepoRoot 'meson\arm64ec-shim.c'
-    $outputs = @((Join-Path $dir 'arm64ec-lib.exe'), (Join-Path $dir 'arm64ec-link.exe'))
+    $variants = @(@('SHIM_LIB', 'arm64ec-lib'), @('SHIM_LINK', 'arm64ec-link'), @('SHIM_LLD_LINK', 'arm64ec-lld-link'))
+    $outputs = @($variants | ForEach-Object { Join-Path $dir "$($_[1]).exe" })
 
     $stale = $false
     foreach ($output in $outputs) {
@@ -123,7 +134,7 @@ function Initialize-Arm64EcShim {
         Write-Info 'Building the ARM64EC linker wrappers'
         Confirm-Directory $dir
         $environment = Get-VsEnvironment (Get-HostArch)
-        foreach ($variant in @(@('SHIM_LIB', 'arm64ec-lib'), @('SHIM_LINK', 'arm64ec-link'))) {
+        foreach ($variant in $variants) {
             Invoke-Tool -FilePath cl.exe -Environment $environment -WorkingDirectory $dir -Capture -Arguments @(
                 '/nologo', '/O2', "/D$($variant[0])", "/Fe:$($variant[1]).exe", "/Fo:$($variant[1]).obj", $source) | Out-Null
         }
@@ -137,6 +148,7 @@ function Get-UmdEnvironment {
     $environment = Get-VsEnvironment $Arch
     $paths = @($script:UmdTools.Scripts)
     if ($Arch -eq 'arm64ec') { $paths += (Initialize-Arm64EcShim) }
+    if ((Get-UmdCompiler) -eq 'clang') { $paths += (Find-Llvm) }
     Add-EnvironmentPath $environment $paths
 
     # A developer prompt puts Visual Studio's own, older ninja on PATH. Meson
@@ -153,8 +165,11 @@ function Get-UmdEnvironment {
 
 function Get-MesonOptions {
     param([string]$Arch, [string]$Version)
+    # cross-<arch>.txt is MSVC, clang-<arch>.txt is clang-cl.
+    $crossFile = "meson\cross-$Arch.txt"
+    if ((Get-UmdCompiler) -eq 'clang') { $crossFile = "meson\clang-$Arch.txt" }
     return @(
-        '--cross-file', (Join-Path $script:RepoRoot "meson\cross-$Arch.txt"),
+        '--cross-file', (Join-Path $script:RepoRoot $crossFile),
         # Statically linked, with the static CRT: the drivers ship without any
         # runtime DLL next to them.
         '--default-library=static',

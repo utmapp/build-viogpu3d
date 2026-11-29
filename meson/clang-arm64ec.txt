@@ -1,0 +1,27 @@
+# Like cross-arm64ec.txt, with clang-cl as the compiler: for a Mesa source
+# which MSVC cannot compile (see Get-UmdCompiler in lib\umd.ps1). The target
+# is what /arm64EC is to cl. The archiver and the linker are wrappers for
+# the same reason as there: Meson has no ARM64EC machine and asks them for
+# /MACHINE:ARM64. The linker is LLVM's, as in the other clang-cl files.
+# Meson asks the compiler itself which machine it builds for, and knows no
+# arm64ec: it is told arm64 by the compiler's name, and c_args, which come
+# later on the command line, set the real target.
+[binaries]
+c = ['clang-cl.exe', '--target=aarch64-pc-windows-msvc']
+cpp = ['clang-cl.exe', '--target=aarch64-pc-windows-msvc']
+ar = 'arm64ec-lib.exe'
+c_ld = 'arm64ec-lld-link.exe'
+cpp_ld = 'arm64ec-lld-link.exe'
+
+[built-in options]
+c_args = ['--target=arm64ec-pc-windows-msvc']
+cpp_args = ['--target=arm64ec-pc-windows-msvc']
+
+[host_machine]
+system = 'windows'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+
+[properties]
+skip_sanity_check = true

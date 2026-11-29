@@ -14,6 +14,12 @@
     # KmdSource = '..\viogpu-wddm'
     # UmdSource = '..\mesa'
 
+    # An LLVM installation (the directory above its bin), for the Rust kernel
+    # driver and the Mesa fork that goes with it. Without this, build.ps1
+    # looks at LIBCLANG_PATH, on PATH, in Program Files\LLVM and in Visual
+    # Studio.
+    # LlvmPath = 'C:\Program Files\LLVM'
+
     # The certificate for -Sign attestation, named one of three ways. Plain
     # test signing ignores these and uses the driver repository's test
     # certificate unless a -Cert* parameter is given on the command line.

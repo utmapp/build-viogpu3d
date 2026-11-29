@@ -11,6 +11,8 @@ $script:DriverFiles = @{
                  'vgpusrv.exe', 'vgpusrv.pdb', 'viogpuap.exe', 'viogpuap.pdb')
     viogpudo = @('viogpudo.sys', 'viogpudo.inf', 'viogpudo.pdb',
                  'vgpusrv.exe', 'vgpusrv.pdb', 'viogpuap.exe', 'viogpuap.pdb')
+    # The Rust driver (kmd-rust.ps1), which has no helpers.
+    virtio_wddm_rs = @('virtio_wddm_rs.sys', 'virtio_wddm_rs.inf', 'virtio_wddm_rs.pdb')
 }
 
 # The systems a package's catalog is made for, in inf2cat's words: the same
@@ -263,6 +265,41 @@ function New-Catalog {
 #  Signing
 # ---------------------------------------------------------------------------
 
+# The certificate of plain test signing when none is named: the one the driver
+# repository carries, or, for a repository without one, one that is made here
+# on first use. Neither has a password.
+function Get-TestCertificate {
+    $carried = Join-Path $script:KmdSource 'build\VirtIOTestCert.pfx'
+    if (Test-Path -LiteralPath $carried) { return $carried }
+
+    $own = Join-Path $script:BuildRoot 'tools\test-certificate\viogpu3d-test.pfx'
+    if (Test-Path -LiteralPath $own) { return $own }
+
+    Write-Info "Creating a test-signing certificate: $own"
+    Confirm-Directory (Split-Path -Parent $own)
+    # A key that exists only in this process and may leave it: nothing is
+    # added to a certificate store. The key has no name, which is what keeps
+    # it out of the user's key store ($null would arrive as "", a name).
+    $parameters = New-Object System.Security.Cryptography.CngKeyCreationParameters
+    $parameters.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]'AllowExport, AllowPlaintextExport'
+    $parameters.Parameters.Add((New-Object System.Security.Cryptography.CngProperty(
+        'Length', [System.BitConverter]::GetBytes(2048), [System.Security.Cryptography.CngPropertyOptions]::None)))
+    $key = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::Rsa, [NullString]::Value, $parameters)
+    $request = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest(
+        'CN=viogpu3d test signing', (New-Object System.Security.Cryptography.RSACng($key)),
+        [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+        [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $usages = New-Object System.Security.Cryptography.OidCollection
+    [void]$usages.Add((New-Object System.Security.Cryptography.Oid('1.3.6.1.5.5.7.3.3')))   # code signing
+    $request.CertificateExtensions.Add((New-Object System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension($usages, $false)))
+    $request.CertificateExtensions.Add((New-Object System.Security.Cryptography.X509Certificates.X509KeyUsageExtension(
+        [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature, $true)))
+    $now = [System.DateTimeOffset]::UtcNow
+    $made = $request.CreateSelfSigned($now.AddDays(-1), $now.AddYears(10))
+    [System.IO.File]::WriteAllBytes($own, $made.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx))
+    return $own
+}
+
 # Works out which certificate signs, from the parameters and the signing mode.
 function Resolve-Certificate {
     param(
@@ -286,9 +323,7 @@ function Resolve-Certificate {
         if ($Mode -ne 'test') {
             throw 'Attestation signing needs your EV certificate: pass -CertThumbprint or -CertSubject, or set one in config.psd1.'
         }
-        # The test certificate the driver repository carries. It has no
-        # password.
-        $certificate.File = Join-Path $script:KmdSource 'build\VirtIOTestCert.pfx'
+        $certificate.File = Get-TestCertificate
     }
     if ($certificate.File) {
         if (-not (Test-Path -LiteralPath $certificate.File)) { throw "Certificate `"$($certificate.File)`" not found." }

@@ -1,8 +1,9 @@
 /*
  * arm64ec-shim.c
  *
- * A transparent wrapper around MSVC's lib.exe / link.exe that rewrites a
- * "/MACHINE:ARM64" argument to "/MACHINE:ARM64EC" before forwarding.
+ * A transparent wrapper around MSVC's lib.exe / link.exe, or LLVM's
+ * lld-link.exe, that rewrites a "/MACHINE:ARM64" argument to
+ * "/MACHINE:ARM64EC" before forwarding.
  *
  * Meson has no ARM64EC machine.  For an aarch64 cross build it derives the
  * archiver/linker "/MACHINE" from the cross file's cpu_family and emits
@@ -20,9 +21,10 @@
  * only if the probe output contains "/OUT:", which "lib /?" prints but
  * "lib --version" does not.
  *
- * Build both views from this one source (lib/umd.ps1 does):
- *   cl /DSHIM_LIB  /Fe:arm64ec-lib.exe  arm64ec-shim.c
- *   cl /DSHIM_LINK /Fe:arm64ec-link.exe arm64ec-shim.c
+ * Build every view from this one source (lib/umd.ps1 does):
+ *   cl /DSHIM_LIB      /Fe:arm64ec-lib.exe      arm64ec-shim.c
+ *   cl /DSHIM_LINK     /Fe:arm64ec-link.exe     arm64ec-shim.c
+ *   cl /DSHIM_LLD_LINK /Fe:arm64ec-lld-link.exe arm64ec-shim.c
  *
  * The shim finds the real tool by name on PATH -- its own name is distinct,
  * so it never recurses.
@@ -39,8 +41,10 @@
 #  define REAL_TOOL L"lib.exe"
 #elif defined(SHIM_LINK)
 #  define REAL_TOOL L"link.exe"
+#elif defined(SHIM_LLD_LINK)
+#  define REAL_TOOL L"lld-link.exe"
 #else
-#  error "define SHIM_LIB or SHIM_LINK"
+#  error "define SHIM_LIB, SHIM_LINK or SHIM_LLD_LINK"
 #endif
 
 #define MACHINE_TOKEN   "/MACHINE:ARM64"
