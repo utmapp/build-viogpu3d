@@ -216,7 +216,7 @@ Invoke-Main {
 
         # Off with what is there (a test signature, usually), on with the
         # certificate. A signed catalog is handled by Protect-DriverPackage.
-        Remove-Signature @($info.Files | ForEach-Object { Join-Path $info.Directory $_ })
+        Remove-Signature @(Select-OwnFiles $info.Files | ForEach-Object { Join-Path $info.Directory $_ })
         $signer = Protect-DriverPackage $info 'attestation' $certificate
 
         Write-Step "Submission cabinet: $($info.Name)"

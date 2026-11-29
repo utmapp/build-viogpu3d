@@ -176,6 +176,21 @@ function Test-DriverPackage {
     return $version
 }
 
+# Files in a package that are someone else's signed binaries: the Windows
+# SDK's DXIL validators, which ship next to the OpenGL ICD. They keep
+# Microsoft's signature, so nothing here removes or replaces it; the
+# catalog covers them like every other file.
+$script:ForeignSignedFiles = @('dxil_*.dll')
+
+# The names among $Files that are this project's own binaries.
+function Select-OwnFiles {
+    param([string[]]$Files)
+    return @($Files | Where-Object {
+        $name = [System.IO.Path]::GetFileName($_)
+        -not @($script:ForeignSignedFiles | Where-Object { $name -like $_ })
+    })
+}
+
 # Takes every embedded signature off the executables among $Paths. signtool
 # can only do this for executables; see Protect-DriverPackage for catalogs.
 function Remove-Signature {
@@ -230,7 +245,7 @@ function New-DriverPackage {
     # The WDK test-signs the driver it builds with a certificate it generates
     # for the local user. Drop that, so the package carries the signatures
     # this script was asked for and no others.
-    Remove-Signature @($files | ForEach-Object { Join-Path $Destination $_ })
+    Remove-Signature @(Select-OwnFiles $files | ForEach-Object { Join-Path $Destination $_ })
 
     $version = Test-DriverPackage -Driver $Driver -Directory $Destination -Files $files
 
@@ -368,7 +383,7 @@ function Protect-DriverPackage {
     Write-Step "Signing ($Mode) with $($Certificate.Name)"
     $extensions = @('.sys', '.cat')
     if ($Mode -eq 'attestation') { $extensions = @('.sys', '.dll', '.exe') }
-    $paths = @($PackageInfo.Files | Where-Object { $extensions -contains [System.IO.Path]::GetExtension($_) } |
+    $paths = @(Select-OwnFiles $PackageInfo.Files | Where-Object { $extensions -contains [System.IO.Path]::GetExtension($_) } |
                ForEach-Object { Join-Path $PackageInfo.Directory $_ })
     if ($Mode -eq 'attestation') {
         $paths += @($PackageInfo.Files | Where-Object { [System.IO.Path]::GetExtension($_) -eq '.cat' } |

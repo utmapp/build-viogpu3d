@@ -2,8 +2,8 @@
 
 <#
 .SYNOPSIS
-Builds the viogpu3d driver: the Neptune and Venus user-mode drivers from the
-Mesa fork, the kernel driver, and the signed package that holds both. It can
+Builds the viogpu3d driver: the Neptune, Venus and OpenGL user-mode drivers
+from the Mesa fork, the kernel driver, and the signed package that holds them. It can
 also package the display-only driver, viogpudo.
 
 .DESCRIPTION
@@ -19,10 +19,11 @@ See README.md for the full picture.
 
 .PARAMETER Target
 What to build. One or more of:
-  all      neptune + venus + kmd (the default)
-  umd      neptune + venus
+  all      neptune + venus + gl + kmd (the default)
+  umd      neptune + venus + gl
   neptune  the Direct3D user-mode driver, neptune_umd.dll
   venus    the Vulkan ICD, vulkan_virtio.dll
+  gl       the OpenGL ICD, viogpu_gl.dll (Mesa's d3d12 driver on Neptune)
   kmd      the viogpu3d kernel driver, and the package around it
   viogpudo the display-only driver and its package; not part of all
 A viogpu3d package is assembled whenever kmd is among the targets; it takes
@@ -34,7 +35,7 @@ One or more of x86, x64, arm64, arm64ec, arm64x, or all. Defaults to the host.
   arm64    package: ARM64 driver + native ARM64 user-mode drivers only
   arm64x   package: ARM64 driver + ARM64X user-mode drivers, which also serve
            x64 applications under emulation (builds arm64 and arm64ec)
-  x86      user-mode only: the 32-bit Direct3D driver. Listed next to a
+  x86      user-mode only: the 32-bit Direct3D and OpenGL drivers. Listed next to a
            package architecture, it is added to that package for WOW64.
   arm64ec  user-mode only: the emulation view on its own
   all      x64, arm64x and x86: everything a release ships
@@ -192,10 +193,11 @@ $boundParameters = $PSBoundParameters
 
 Invoke-Main {
     # --- what was asked for ------------------------------------------------
-    $targets = Expand-List $Target @('all', 'umd', 'kmd', 'neptune', 'venus', 'viogpudo') 'target'
+    $targets = Expand-List $Target @('all', 'umd', 'kmd', 'neptune', 'venus', 'gl', 'viogpudo') 'target'
     $components = @()
     if (@($targets | Where-Object { $_ -in 'all', 'umd', 'neptune' })) { $components += 'neptune' }
     if (@($targets | Where-Object { $_ -in 'all', 'umd', 'venus' }))   { $components += 'venus' }
+    if (@($targets | Where-Object { $_ -in 'all', 'umd', 'gl' }))      { $components += 'gl' }
     $buildKmd = [bool]@($targets | Where-Object { $_ -in 'all', 'kmd' })
     $buildDisplayOnly = $targets -contains 'viogpudo'
 
@@ -305,9 +307,9 @@ Invoke-Main {
     # --- user-mode drivers ---------------------------------------------------
     if ($components) {
         foreach ($mesaArch in $mesaArches) {
-            # No 32-bit Vulkan ICD is registered, so x86 is Neptune only.
+            # No 32-bit Vulkan ICD is registered, so x86 is Neptune and OpenGL.
             $wanted = $components
-            if ($mesaArch -eq 'x86') { $wanted = @($components | Where-Object { $_ -eq 'neptune' }) }
+            if ($mesaArch -eq 'x86') { $wanted = @($components | Where-Object { $_ -in 'neptune', 'gl' }) }
             if (-not $wanted) { continue }
             Build-UmdArch -Arch $mesaArch -Components $wanted -Version $version -Revision $umdRevision -Clean:$Clean
         }

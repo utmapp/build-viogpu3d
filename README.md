@@ -7,7 +7,7 @@ both and puts them together:
 | Repository | Provides |
 | --- | --- |
 | [utmapp/viogpu-wddm](https://github.com/utmapp/viogpu-wddm) | `viogpu3d.sys`, the WDDM kernel driver, and its two helpers `vgpusrv.exe` and `viogpuap.exe`; also `viogpudo.sys`, the display-only driver for the same device |
-| [utmapp/mesa](https://github.com/utmapp/mesa) | `neptune_umd.dll`, the **Neptune** Direct3D user-mode driver, and `vulkan_virtio.dll`, the **Venus** Vulkan ICD |
+| [utmapp/mesa](https://github.com/utmapp/mesa) | `neptune_umd.dll`, the **Neptune** Direct3D user-mode driver, `vulkan_virtio.dll`, the **Venus** Vulkan ICD, and `viogpu_gl.dll`, the **OpenGL** ICD (Mesa's gallium d3d12 driver on Neptune's Direct3D 12) |
 
 The result is a driver package you can install on a test-signing guest, or an
 EV-signed cabinet that `submit.ps1` sends to Microsoft for attestation signing.
@@ -48,6 +48,17 @@ and `submit -?` print the full parameter help.
   `arm64x`, ARM64EC.
 - The **Windows Driver Kit** matching that Visual Studio, for the kernel driver.
 - **Python** 3.9 or newer and **Git**, on `PATH`.
+- **WinFlexBison**, for the OpenGL ICD's GLSL compiler. The build uses it from
+  `PATH` or from WinGet's package directory (`winget install
+  WinFlexBison.win_flex_bison`; not through WinGet's `Links`, where `win_bison`
+  cannot find its data files). Without either, it downloads the pinned
+  2.5.25 release from GitHub into `build\tools\winflexbison-2.5.25` once,
+  checks its SHA-256 and uses it only once it is completely unpacked, so CI
+  runners need nothing extra.
+- The **Windows SDK** that comes with the WDK provides `dxil.dll`, the DXIL
+  validator the OpenGL ICD signs its shaders with. It ships in the package,
+  one copy per architecture, under its own name (`dxil_arm64.dll`,
+  `dxil_x64.dll`, `dxil_x86.dll`), with Microsoft's signature.
 
 Meson and Ninja are installed into a private virtual environment under
 `build\tools` on the first run. The host can be x64 or ARM64; architectures
@@ -78,10 +89,11 @@ build [-Target <what>] [-Arch <which>] [-Os Win10|Win11] [-Configuration Release
 
 | Target | Builds |
 | --- | --- |
-| `all` (default) | `neptune` + `venus` + `kmd` |
-| `umd` | `neptune` + `venus` |
+| `all` (default) | `neptune` + `venus` + `gl` + `kmd` |
+| `umd` | `neptune` + `venus` + `gl` |
 | `neptune` | the Direct3D user-mode driver |
 | `venus` | the Vulkan ICD |
+| `gl` | the OpenGL ICD, in its own Mesa configuration (`build\gl\<arch>`) |
 | `kmd` | the viogpu3d kernel driver, and the package around it |
 | `viogpudo` | the display-only driver and its package; not part of `all` |
 
@@ -105,7 +117,7 @@ from.
 | `x64` | package: x64 kernel driver, x64 user-mode drivers |
 | `arm64` | package: ARM64 kernel driver, native ARM64 user-mode drivers only |
 | `arm64x` | package: ARM64 kernel driver, ARM64X user-mode drivers, which also serve x64 applications under emulation |
-| `x86` | user-mode only: the 32-bit Direct3D driver |
+| `x86` | user-mode only: the 32-bit Direct3D and OpenGL drivers |
 | `arm64ec` | user-mode only: the emulation view on its own |
 | `all` | `x64`, `arm64x` and `x86`: what a release ships |
 
@@ -161,6 +173,7 @@ out\
   symbols\<arch>\            PDBs of the user-mode drivers (the kernel PDBs are in the package)
 build\
   umd\<arch>\                Meson build directories; arm64x holds the stitched ARM64X DLLs
+  gl\<arch>\                 the OpenGL ICD's Meson build directories
   tools\                     the Python environment with Meson and Ninja
 ```
 
