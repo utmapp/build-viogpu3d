@@ -199,6 +199,36 @@ function Get-MesonOptions {
 }
 
 # ---------------------------------------------------------------------------
+#  Subprojects
+#
+#  Meson clones a wrap-git subproject once and never moves it again: when the
+#  wrap comes to name another revision, the build goes on with the checkout it
+#  has and says nothing. Bring every such checkout to the commit its wrap
+#  names, so that what is built is what the source says.
+# ---------------------------------------------------------------------------
+function Sync-UmdSubprojects {
+    $root = Join-Path $script:UmdSource 'subprojects'
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { return }
+    foreach ($wrap in @(Get-ChildItem -LiteralPath $root -Filter '*.wrap' -ErrorAction SilentlyContinue)) {
+        $text = [System.IO.File]::ReadAllText($wrap.FullName)
+        if ($text -notmatch '(?m)^\[wrap-git\]') { continue }
+        if ($text -notmatch '(?m)^revision\s*=\s*([0-9a-fA-F]{40})\s*$') { continue }
+        $revision = $Matches[1].ToLowerInvariant()
+        $name = $wrap.BaseName
+        $directory = $name
+        if ($text -match '(?m)^directory\s*=\s*(\S+)\s*$') { $directory = $Matches[1] }
+        $checkout = Join-Path $root $directory
+        if (-not (Test-Path -LiteralPath (Join-Path $checkout '.git'))) { continue }
+        $head = [string](Invoke-Tool -FilePath git.exe -Arguments @('-C', $checkout, 'rev-parse', 'HEAD') -Capture -AllowFailure)
+        $head = $head.Trim().ToLowerInvariant()
+        if ($head.Length -ne 40) { continue }
+        if ($head -eq $revision) { continue }
+        Write-Info "Subproject $name is at $($head.Substring(0, 10)), its wrap names $($revision.Substring(0, 10)): updating"
+        Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments @('subprojects', 'update', '--reset', '--sourcedir', $script:UmdSource, $name)
+    }
+}
+
+# ---------------------------------------------------------------------------
 #  Build one architecture (x86, x64, arm64 or arm64ec)
 # ---------------------------------------------------------------------------
 function Build-UmdArch {
@@ -212,6 +242,7 @@ function Build-UmdArch {
 
     Write-Step "Mesa $Arch`: $($Components -join ' + ')"
     Initialize-UmdTools
+    Sync-UmdSubprojects
 
     $dir = Get-UmdBuildDir $Arch
     $environment = Get-UmdEnvironment $Arch $Revision
