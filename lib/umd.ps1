@@ -311,6 +311,51 @@ function Build-UmdArch {
 }
 
 # ---------------------------------------------------------------------------
+#  The fork's own tests (-Test)
+#
+#  The suite "neptune" of the Mesa fork: what of the driver can be checked
+#  without a device. Its executables run on the build machine, so only its
+#  own architecture is tested, and in a build directory of its own: Mesa
+#  with tests enabled is another configuration, and switching the driver's
+#  directory between the two would rebuild it each time.
+# ---------------------------------------------------------------------------
+function Test-UmdArch {
+    param([string]$Arch, [string]$Version, $Revision)
+
+    Write-Step "Mesa $Arch`: tests"
+    $dir = Join-Path $script:BuildRoot "umd-test\$Arch"
+    $environment = Get-UmdEnvironment $Arch $Revision
+    # The tests are for this machine: say so, or Meson skips them as a
+    # cross build's.
+    $options = (Get-MesonOptions $Arch $Version) + @(
+        '--cross-file', (Join-Path $script:RepoRoot 'meson\tests-run-here.txt'),
+        '-Dbuild-tests=true')
+
+    $stampPath = Join-Path $dir 'viogpu3d-configuration.txt'
+    # As for the driver: another checkout, or other cross files, start over.
+    $cross = @($options | Where-Object { $_ -like '*.txt' }) -join ' '
+    $stamp = (@($script:UmdSource, $cross) + $options) -join "`n"
+    $previous = $null
+    if (Test-Path -LiteralPath $stampPath) { $previous = [System.IO.File]::ReadAllText($stampPath) }
+    $first = @()
+    if ($null -ne $previous) { $first = @($previous -split "`n") }
+    if ($null -ne $previous -and ($first.Count -lt 2 -or $first[0] -ne $script:UmdSource -or $first[1] -ne $cross)) {
+        Write-Info "Removing $dir"
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        $previous = $null
+    }
+    if ($previous -ne $stamp -or -not (Test-Path -LiteralPath (Join-Path $dir 'build.ninja'))) {
+        $arguments = @('setup')
+        if (Test-Path -LiteralPath (Join-Path $dir 'meson-private\coredata.dat')) { $arguments += '--reconfigure' }
+        $arguments += @($dir, $script:UmdSource) + $options
+        Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments $arguments -Environment $environment
+        Write-TextFile $stampPath $stamp
+    }
+    # Meson builds what the suite's tests are made of, and nothing else.
+    Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments @('test', '-C', $dir, '--suite', 'neptune', '--print-errorlogs') -Environment $environment
+}
+
+# ---------------------------------------------------------------------------
 #  ARM64X
 #
 #  Windows on ARM runs native ARM64 processes and, under emulation, x64 ones

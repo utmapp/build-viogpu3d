@@ -1,0 +1,5 @@
+# Added to the cross file of the build machine's own architecture when the
+# tests are run (build.ps1 -Test): what is built runs where it was built, so
+# Meson is to run the tests, not skip them as a cross build's.
+[properties]
+needs_exe_wrapper = false

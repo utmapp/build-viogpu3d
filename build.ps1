@@ -107,6 +107,11 @@ Rebuild just the Direct3D driver, in both ARM64 views.
 Both drivers for every architecture: what a release ships, test-signed.
 
 .EXAMPLE
+.\build.ps1 -Target neptune -Arch arm64 -Test
+Builds the driver, then builds and runs the Mesa fork's "neptune" test suite
+for this machine's architecture (in a build directory of its own).
+
+.EXAMPLE
 .\build.ps1 -Arch all -Sign attestation -CertThumbprint 0123456789abcdef0123456789abcdef01234567
 The release packages, EV-signed and ready for submit.ps1.
 #>
@@ -126,7 +131,8 @@ param(
     [string]$CertSubject,
     [string]$TimestampUrl,
     [switch]$Cab,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [switch]$Test
 )
 
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
@@ -339,6 +345,9 @@ Invoke-Main {
             if ($mesaArch -eq 'x86') { $wanted = @($components | Where-Object { $_ -eq 'neptune' }) }
             if (-not $wanted) { continue }
             Build-UmdArch -Arch $mesaArch -Components $wanted -Version $version -Revision $umdRevision -Clean:$Clean
+            if ($Test -and $mesaArch -eq $hostArch) {
+                Test-UmdArch -Arch $mesaArch -Version $version -Revision $umdRevision
+            }
         }
         if ($arches -contains 'arm64x') { Join-UmdArm64x $components }
     }
