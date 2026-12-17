@@ -19,8 +19,10 @@ function Get-UmdBuildDir { param([string]$Arch) return (Join-Path $script:BuildR
 # The compiler a Mesa source is built with: MSVC, or clang-cl for the fork
 # whose drivers run on the Rust kernel driver. That one takes the kernel
 # driver's interface from a header written for clang
-# (src\virtio\virtio-gpu\wddm_hw.h), and MSVC does not compile it.
+# (src\virtio\virtio-gpu\virtio_wddm_uapi.h, wddm_hw.h before it), and MSVC
+# does not compile it.
 function Get-UmdCompiler {
+    if (Test-Path -LiteralPath (Join-Path $script:UmdSource 'src\virtio\virtio-gpu\virtio_wddm_uapi.h')) { return 'clang' }
     if (Test-Path -LiteralPath (Join-Path $script:UmdSource 'src\virtio\wddm\wddm_ioctl.c')) { return 'clang' }
     return 'msvc'
 }
