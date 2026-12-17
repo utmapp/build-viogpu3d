@@ -361,8 +361,9 @@ function Test-UmdArch {
         Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments $arguments -Environment $environment
         Write-TextFile $stampPath $stamp
     }
-    # Meson builds what the suite's tests are made of, and nothing else.
-    Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments @('test', '-C', $dir, '--suite', 'neptune', '--print-errorlogs') -Environment $environment
+    # Meson builds what the suites' tests are made of, and nothing else:
+    # Neptune's and util/wddm's (the kernel-call layer the drivers share).
+    Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments @('test', '-C', $dir, '--suite', 'neptune', '--suite', 'wddm', '--print-errorlogs') -Environment $environment
 }
 
 # ---------------------------------------------------------------------------
