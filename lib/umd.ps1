@@ -212,8 +212,11 @@ function Sync-UmdSubprojects {
     foreach ($wrap in @(Get-ChildItem -LiteralPath $root -Filter '*.wrap' -ErrorAction SilentlyContinue)) {
         $text = [System.IO.File]::ReadAllText($wrap.FullName)
         if ($text -notmatch '(?m)^\[wrap-git\]') { continue }
-        if ($text -notmatch '(?m)^revision\s*=\s*([0-9a-fA-F]{40})\s*$') { continue }
-        $revision = $Matches[1].ToLowerInvariant()
+        if ($text -notmatch '(?m)^revision\s*=\s*(\S+)\s*$') { continue }
+        $revision = $Matches[1]
+        # A commit, or a tag (DirectX-Headers names its release tag).
+        $isCommit = $revision -match '^[0-9a-fA-F]{40}$'
+        if ($isCommit) { $revision = $revision.ToLowerInvariant() }
         $name = $wrap.BaseName
         $directory = $name
         if ($text -match '(?m)^directory\s*=\s*(\S+)\s*$') { $directory = $Matches[1] }
@@ -222,8 +225,13 @@ function Sync-UmdSubprojects {
         $head = [string](Invoke-Tool -FilePath git.exe -Arguments @('-C', $checkout, 'rev-parse', 'HEAD') -Capture -AllowFailure)
         $head = $head.Trim().ToLowerInvariant()
         if ($head.Length -ne 40) { continue }
-        if ($head -eq $revision) { continue }
-        Write-Info "Subproject $name is at $($head.Substring(0, 10)), its wrap names $($revision.Substring(0, 10)): updating"
+        if ($isCommit) {
+            if ($head -eq $revision) { continue }
+        } else {
+            $tags = [string](Invoke-Tool -FilePath git.exe -Arguments @('-C', $checkout, 'tag', '--points-at', 'HEAD') -Capture -AllowFailure)
+            if (@($tags -split '\s+') -contains $revision) { continue }
+        }
+        Write-Info "Subproject $name is at $($head.Substring(0, 10)), its wrap names $($revision): updating"
         Invoke-Tool -FilePath $script:UmdTools.Meson -Arguments @('subprojects', 'update', '--reset', '--sourcedir', $script:UmdSource, $name)
     }
 }
