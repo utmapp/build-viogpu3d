@@ -1,5 +1,6 @@
 # The kernel-mode half when the driver repository is virtio-drivers-windows-rs:
-# virtio_wddm_rs.sys, built with cargo.
+# virtio_wddm_rs.sys and its display agent, virtio_wddm_agent.exe, built with
+# cargo.
 #
 # That repository packages with a shell script (dist.sh) for one architecture
 # and its own user-mode drivers. What the script does is done here instead, so
@@ -13,14 +14,23 @@ $script:RustKmd = @{
     # The cargo package, and the library it builds.
     Package = 'virtio-gpu-wddm-rs'
     Library = 'virtio_gpu_wddm_rs'
+    # The display agent, a user-mode service the INF installs: its manifest,
+    # and the program it builds.
+    AgentManifest = 'agent\Cargo.toml'
+    Agent         = 'virtio_wddm_agent'
 }
+
+# RUSTFLAGS for the agent. The repository's .cargo\config.toml links for the
+# kernel, and cargo merges its target rustflags with any other configuration's:
+# only RUSTFLAGS replaces them.
+$script:RustAgentFlags = '-Z unstable-options -C linker-flavor=msvc-lld -C control-flow-guard=yes -C target-feature=+crt-static'
 
 # A package's kernel driver: the target cargo builds, and the decoration of
 # the INF's models section.
 $script:RustKmdTargets = @{
-    x64    = @{ Triple = 'x86_64-pc-windows-msvc';  Inf = 'NTamd64' }
-    arm64  = @{ Triple = 'aarch64-pc-windows-msvc'; Inf = 'NTarm64' }
-    arm64x = @{ Triple = 'aarch64-pc-windows-msvc'; Inf = 'NTarm64' }
+    x64    = @{ Triple = 'x86_64-pc-windows-msvc';  Inf = 'NTamd64'; Vs = 'x64' }
+    arm64  = @{ Triple = 'aarch64-pc-windows-msvc'; Inf = 'NTarm64'; Vs = 'arm64' }
+    arm64x = @{ Triple = 'aarch64-pc-windows-msvc'; Inf = 'NTarm64'; Vs = 'arm64' }
 }
 
 function Get-RustKmdTemplate { return (Join-Path $script:KmdSource "$($script:RustKmd.Driver).inx") }
@@ -117,6 +127,8 @@ function New-RustKmdInf {
     $template = Get-RustKmdTemplate
     $decoration = $script:RustKmdTargets[$Package].Inf
     $sys = "$driver.sys"
+    # The files of the driver repository's own build, which the INF keeps.
+    $kernelSide = @($sys, "$($script:RustKmd.Agent).exe")
 
     foreach ($required in @('neptune_umd.dll', 'vulkan_virtio.dll', 'virtio_icd.json')) {
         if ($UmdFiles -notcontains $required) { throw "The staged user-mode files lack $required." }
@@ -142,7 +154,7 @@ function New-RustKmdInf {
     # The files the template installs next to the driver are its own user-mode
     # drivers; the section which copies them is found by their names.
     $templateFiles = @(Get-InfSection $lines 'SourceDisksFiles' | ForEach-Object { ($_ -split '=')[0].Trim() } |
-                       Where-Object { $_ -ine $sys })
+                       Where-Object { $kernelSide -notcontains $_ })
 
     $section = ''
     $replaced = $false
@@ -169,7 +181,7 @@ function New-RustKmdInf {
             continue
         }
         if ($section -ieq 'SourceDisksFiles') {
-            if ((($text -split '=')[0].Trim()) -ieq $sys) { $output += $line; continue }
+            if ($kernelSide -contains (($text -split '=')[0].Trim())) { $output += $line; continue }
             if (-not $replaced) {
                 $output += @($UmdFiles | ForEach-Object { "$_ = 1,," })
                 $output += ''
@@ -212,8 +224,44 @@ function New-RustKmdInf {
 #  Build
 # ---------------------------------------------------------------------------
 
+# Builds the display agent for a target and returns its program and symbols.
+# A user-mode program: it links against the C runtime and the SDK of the
+# target's Visual Studio environment, and has a target directory of its own,
+# since its RUSTFLAGS would make cargo rebuild the driver's standard library
+# each time the two alternate.
+function Build-RustAgent {
+    param($Target, [string]$Flavor, [switch]$Clean)
+
+    $name = $script:RustKmd.Agent
+    Write-Step "$name`: $Flavor | $($Target.Triple)"
+
+    $environment = Get-VsEnvironment $Target.Vs
+    Add-EnvironmentPath $environment @((Split-Path -Parent (Find-RustTool 'cargo')))
+    $environment['RUSTFLAGS'] = $script:RustAgentFlags
+
+    $targetDirectory = Join-Path $script:BuildRoot 'kmd\agent-target'
+    $built = Join-Path $targetDirectory "$($Target.Triple)\$Flavor"
+    if ($Clean -and (Test-Path -LiteralPath $built)) {
+        Write-Info "Removing $built"
+        Remove-Item -LiteralPath $built -Recurse -Force
+    }
+
+    $arguments = @('build', '--manifest-path', (Join-Path $script:KmdSource $script:RustKmd.AgentManifest),
+                   '--target', $Target.Triple, '--target-dir', $targetDirectory)
+    if ($Flavor -eq 'release') { $arguments += '--release' }
+    Invoke-Tool -FilePath (Find-RustTool 'cargo') -Arguments $arguments -Environment $environment `
+                -WorkingDirectory $script:KmdSource
+
+    $files = @((Join-Path $built "$name.exe"), (Join-Path $built "$name.pdb"))
+    foreach ($file in $files) {
+        if (-not (Test-Path -LiteralPath $file)) { throw "The agent build succeeded but left no `"$file`"." }
+    }
+    return $files
+}
+
 # Builds the driver for one package and returns a directory with what the
-# package takes from the kernel side: the driver, its symbols and its INF.
+# package takes from the kernel side: the driver, its symbols, its display
+# agent and its INF.
 function Build-RustKmd {
     param(
         [string]$Package,
@@ -263,10 +311,18 @@ function Build-RustKmd {
         if (-not (Test-Path -LiteralPath $file)) { throw "The driver build succeeded but left no `"$file`"." }
     }
 
+    # Revisions of the driver from before the agent have no manifest for it,
+    # and an INF which does not install it.
+    $agent = @()
+    if (Test-Path -LiteralPath (Join-Path $script:KmdSource $script:RustKmd.AgentManifest)) {
+        $agent = Build-RustAgent -Target $target -Flavor $flavor -Clean:$Clean
+    }
+
     $installed = Join-Path $script:BuildRoot "kmd\$Package"
     Reset-Directory $installed
     Copy-Item -LiteralPath $library -Destination (Join-Path $installed "$driver.sys")
     Copy-Item -LiteralPath $symbols -Destination (Join-Path $installed "$driver.pdb")
+    foreach ($file in $agent) { Copy-Item -LiteralPath $file -Destination $installed }
     New-RustKmdInf -Path (Join-Path $installed "$driver.inf") -Package $Package -Version $Version `
                    -UmdFiles $Stage.Files -Revisions $Revisions
     Write-Ok (Join-Path $installed "$driver.sys")

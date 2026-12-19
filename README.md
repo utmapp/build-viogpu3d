@@ -87,9 +87,14 @@ build -KmdSource ..\virtio-drivers-windows-rs -UmdSource ..\virtio-win-mesa
 Everything below applies to it, with these differences:
 
 - The driver is `virtio_wddm_rs.sys` and its packages are
-  `out\<Os>\virtio_wddm_rs-<package>`. It has no helpers and no display-only
-  driver, so there is no `viogpudo` target.
-- It is built with cargo. rustup installs the toolchain the repository names
+  `out\<Os>\virtio_wddm_rs-<package>`. Its one helper is
+  `virtio_wddm_agent.exe`, the display agent its INF installs as a service.
+  It has no display-only driver, so there is no `viogpudo` target.
+- It is built with cargo, the agent with the `RUSTFLAGS` of a user-mode
+  program, since the repository's cargo configuration links for the kernel,
+  in a target directory of its own (`build\kmd\agent-target`), and with the
+  package architecture's Visual Studio environment, whose C runtime and SDK
+  it links against. rustup installs the toolchain the repository names
   the first time; the standard library sources it also needs (`rust-src`) are
   added by the build. `-Configuration Release` is cargo's release profile and
   `Debug` its dev profile, which is the one the repository's own `dist.sh`
@@ -427,7 +432,7 @@ submit.ps1                 Partner Center (each has a .cmd that starts it)
 lib\common.ps1             processes, Visual Studio environments, configuration, revisions
 lib\umd.ps1                the Mesa build, ARM64X, staging
 lib\kmd.ps1                the kernel driver build
-lib\kmd-rust.ps1           the same for the Rust kernel driver: cargo, and its INF
+lib\kmd-rust.ps1           the same for the Rust kernel driver: cargo, its agent, and its INF
 lib\package.ps1            package assembly, catalog, signing, cabinets
 lib\hdc.ps1                the Partner Center API and the requested-signature table
 meson\                     cross files (cross-* for MSVC, clang-* for clang-cl), pinned

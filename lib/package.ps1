@@ -11,8 +11,15 @@ $script:DriverFiles = @{
                  'vgpusrv.exe', 'vgpusrv.pdb', 'viogpuap.exe', 'viogpuap.pdb')
     viogpudo = @('viogpudo.sys', 'viogpudo.inf', 'viogpudo.pdb',
                  'vgpusrv.exe', 'vgpusrv.pdb', 'viogpuap.exe', 'viogpuap.pdb')
-    # The Rust driver (kmd-rust.ps1), which has no helpers.
+    # The Rust driver (kmd-rust.ps1).
     virtio_wddm_rs = @('virtio_wddm_rs.sys', 'virtio_wddm_rs.inf', 'virtio_wddm_rs.pdb')
+}
+
+# The files of a driver which only some of its revisions have: the Rust
+# driver's display agent, which revisions from before it lack. One the INF
+# installs and the package lacks fails the catalog.
+$script:OptionalDriverFiles = @{
+    virtio_wddm_rs = @('virtio_wddm_agent.exe', 'virtio_wddm_agent.pdb')
 }
 
 # The systems a package's catalog is made for, in inf2cat's words: the same
@@ -221,6 +228,13 @@ function New-DriverPackage {
         $source = Join-Path $InstallDirectory $file
         if (-not (Test-Path -LiteralPath $source)) { throw "The driver build did not produce `"$source`"." }
         Copy-Item -LiteralPath $source -Destination $Destination
+    }
+    foreach ($file in @($script:OptionalDriverFiles[$Driver])) {
+        if (-not $file) { continue }
+        $source = Join-Path $InstallDirectory $file
+        if (-not (Test-Path -LiteralPath $source)) { continue }
+        Copy-Item -LiteralPath $source -Destination $Destination
+        $files += $file
     }
     if ($Stage) {
         foreach ($file in $Stage.Files) {
